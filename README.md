@@ -247,6 +247,89 @@ The input is a NumPy array with shape `(height, width, 3)`, dtype `uint8`, and
 channels in RGB order. The function returns three `float32` arrays, each with
 shape `(height, width)` and values clipped to `[0, 255]`.
 
+## Forward Discrete Cosine Transform (FDCT)
+
+The Forward Discrete Cosine Transform (FDCT) is a fundamental stage in JPEG compression. It transforms image data from the **spatial domain** into the **frequency domain**, making it easier to represent the image using fewer significant values.
+
+Instead of describing the image only through pixel intensities, the FDCT represents each block as a combination of cosine functions with different frequencies.
+
+### How It Works
+
+The FDCT operates on an `8 × 8` block of image data. Before applying the transform, the pixel values are level-shifted by subtracting `128`, converting the original unsigned intensity range `[0, 255]` into a signed range approximately centered around zero.
+
+This level shifting is performed before the FDCT:
+
+```
+f(x, y) = pixel(x, y) - 128
+```
+
+The transform then calculates an `8 × 8` matrix of frequency coefficients.
+
+| **Coefficient** | **What it represents** |
+| --------------- | ---------------------- |
+| `F(0, 0)`       | The DC coefficient, representing the average intensity of the block relative to the level-shifted values |
+| `F(u, v)`       | AC coefficients, representing different horizontal and vertical frequency components |
+
+The DC coefficient corresponds to the lowest frequency in both directions. The remaining coefficients describe variations in intensity, such as gradual changes and finer details.
+
+### Mathematical Formula
+
+The implementation follows the standard two-dimensional FDCT formula:
+
+\[
+F(u,v)=\frac{1}{4}C(u)C(v)
+\sum_{x=0}^{7}\sum_{y=0}^{7}
+f(x,y)
+\cos\left(\frac{(2x+1)u\pi}{16}\right)
+\cos\left(\frac{(2y+1)v\pi}{16}\right)
+\]
+
+The normalization factor `C` is defined as:
+
+```
+C(0) = 1 / sqrt(2)
+C(k) = 1, for k > 0
+```
+
+These factors ensure that the transform is properly normalized.
+
+### Implementation
+
+The `forward_dct()` function receives a single level-shifted `8 × 8` block and computes its frequency coefficients.
+
+The implementation uses four nested loops:
+
+1. The outer loops iterate over `u` and `v`, selecting each output frequency coefficient.
+2. The inner loops iterate over `x` and `y`, traversing all 64 input values.
+3. For each input position, the pixel value is multiplied by the corresponding horizontal and vertical cosine terms.
+4. The resulting terms are accumulated into a summation.
+5. The normalization factors are applied to produce the final coefficient.
+
+Each output coefficient depends on all 64 values in the input block. Therefore, the function calculates the complete frequency representation of the block rather than transforming individual pixels independently.
+
+### Input and Output
+
+The function accepts a single NumPy array representing an `8 × 8` level-shifted image block.
+
+- **Input shape:** `(8, 8)`
+- **Input values:** Signed pixel values after subtracting `128`
+- **Output shape:** `(8, 8)`
+- **Output values:** Floating-point frequency coefficients
+
+The output is a coefficient matrix that can be passed to the next stage of JPEG compression, **Quantization**.
+
+### Computational Complexity
+
+The implementation directly evaluates the two-dimensional FDCT formula using nested loops.
+
+For every one of the 64 output coefficients, it processes all 64 input elements, resulting in 4,096 individual contributions per block.
+
+The computational complexity of this direct implementation is: \[O(N^4)\]
+
+where `N` represents the block dimension.
+
+This approach follows the mathematical definition directly and provides a clear understanding of how each frequency coefficient is calculated.
+
 ## Documentation
 
 - `docs/BACKEND_INTEGRATION.md` — architecture, APIs, container format, GUI
