@@ -2,7 +2,7 @@
 
 This module implements the metrics stage of the JPEG Image Compression
 Studio. It is independent from the other project modules and only depends on
-NumPy and scikit-image.
+NumPy.
 
 All image metrics assume 8-bit images, i.e. pixel values in the range
 ``[0, 255]``. Grayscale images use shape ``(height, width)`` and RGB images
@@ -15,7 +15,6 @@ import math
 from numbers import Real
 
 import numpy as np
-from skimage.metrics import structural_similarity
 
 MAX_PIXEL_VALUE = 255
 """Maximum pixel value for an 8-bit image."""
@@ -244,13 +243,66 @@ def calculate_psnr(
     return float(10.0 * np.log10((MAX_PIXEL_VALUE**2) / mse))
 
 
+def _uniform_filter_2d_reflect(arr: np.ndarray, size: int) -> np.ndarray:
+    """Apply a 2D uniform box filter with reflect border padding."""
+    pad_before = (size - 1) // 2
+    pad_after = size // 2
+    if pad_before == 0 and pad_after == 0:
+        return arr.astype(np.float64, copy=False)
+    padded = np.pad(
+        arr.astype(np.float64, copy=False),
+        ((pad_before, pad_after), (pad_before, pad_after)),
+        mode="reflect",
+    )
+    cs_v = np.cumsum(padded, axis=0)
+    cs_v = np.vstack([np.zeros((1, cs_v.shape[1]), dtype=np.float64), cs_v])
+    row_sum = cs_v[size:] - cs_v[:-size]
+    cs_h = np.cumsum(row_sum, axis=1)
+    cs_h = np.hstack([np.zeros((cs_h.shape[0], 1), dtype=np.float64), cs_h])
+    return (cs_h[:, size:] - cs_h[:, :-size]) / (size * size)
+
+
+def _ssim_2d(
+    im1: np.ndarray,
+    im2: np.ndarray,
+    win_size: int,
+    data_range: float = float(MAX_PIXEL_VALUE),
+) -> float:
+    """Compute Wang et al. (2004) SSIM matching scikit-image defaults."""
+    x = im1.astype(np.float64)
+    y = im2.astype(np.float64)
+    np_pts = win_size * win_size
+    cov_norm = np_pts / (np_pts - 1)
+
+    ux = _uniform_filter_2d_reflect(x, win_size)
+    uy = _uniform_filter_2d_reflect(y, win_size)
+    uxx = _uniform_filter_2d_reflect(x * x, win_size)
+    uyy = _uniform_filter_2d_reflect(y * y, win_size)
+    uxy = _uniform_filter_2d_reflect(x * y, win_size)
+
+    vx = cov_norm * (uxx - ux * ux)
+    vy = cov_norm * (uyy - uy * uy)
+    vxy = cov_norm * (uxy - ux * uy)
+
+    c1 = (0.01 * data_range) ** 2
+    c2 = (0.03 * data_range) ** 2
+    ssim_map = ((2.0 * ux * uy + c1) * (2.0 * vxy + c2)) / (
+        (ux * ux + uy * uy + c1) * (vx + vy + c2)
+    )
+    pad = (win_size - 1) // 2
+    if pad > 0:
+        ssim_map = ssim_map[pad:-pad, pad:-pad]
+    return float(np.mean(ssim_map))
+
+
 def calculate_ssim(
     original_image: np.ndarray, reconstructed_image: np.ndarray
 ) -> float:
     """Calculate the mean structural similarity index (SSIM).
 
-    Uses :func:`skimage.metrics.structural_similarity` with an 8-bit data
-    range of 255. Grayscale and RGB images are both supported.
+    Uses a uniform ``win_size x win_size`` window (up to 7x7) with an 8-bit
+    data range of 255, matching :func:`skimage.metrics.structural_similarity`.
+    Grayscale and RGB images are both supported.
 
     Parameters
     ----------
@@ -272,14 +324,19 @@ def calculate_ssim(
     """
     _validate_image_pair(original_image, reconstructed_image)
 
-    channel_axis = -1 if original_image.ndim == 3 else None
+    win_size = _ssim_window_size(original_image)
+    if original_image.ndim == 2:
+        return _ssim_2d(original_image, reconstructed_image, win_size)
     return float(
-        structural_similarity(
-            original_image,
-            reconstructed_image,
-            data_range=MAX_PIXEL_VALUE,
-            channel_axis=channel_axis,
-            win_size=_ssim_window_size(original_image),
+        np.mean(
+            [
+                _ssim_2d(
+                    original_image[:, :, ch],
+                    reconstructed_image[:, :, ch],
+                    win_size,
+                )
+                for ch in range(original_image.shape[2])
+            ]
         )
     )
 

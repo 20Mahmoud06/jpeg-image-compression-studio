@@ -15,7 +15,7 @@ def get_category(value):
 
 
 def amplitude_to_value(bits):
-    if any(bit not in "01" for bit in bits):
+    if bits.strip("01"):
         raise ValueError("Amplitude data must contain only '0' and '1'.")
 
     if bits == "":
@@ -38,12 +38,7 @@ def _read_amplitude(bits, position, category):
     if end > len(bits):
         raise ValueError("Bit string ended inside an amplitude value.")
 
-    amplitude_bits = bits[position:end]
-
-    if any(bit not in "01" for bit in amplitude_bits):
-        raise ValueError("Bit string must contain only '0' and '1'.")
-
-    return amplitude_to_value(amplitude_bits), end
+    return amplitude_to_value(bits[position:end]), end
 
 
 def build_code_lengths(frequencies):
@@ -423,7 +418,7 @@ def decode_blocks(bits, num_blocks, dc_table, ac_table):
 
 
 def pack_bits(bits):
-    if any(bit not in "01" for bit in bits):
+    if bits.strip("01"):
         raise ValueError(
             "Input must be a string containing only '0' and '1'."
         )

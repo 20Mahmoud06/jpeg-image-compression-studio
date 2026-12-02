@@ -1,177 +1,126 @@
 # JPEG Image Compression Studio
 
-An academic Digital Image Processing project that implements a JPEG-style
-image compression and decompression pipeline in Python. The backend is
-complete and tested. A PyQt6 GUI is planned for a later phase and is **not**
-implemented yet.
+An academic Digital Image Processing project implementing a complete JPEG-style image compression and decompression pipeline in Python with a **PyQt6** desktop GUI.
 
-The project uses a custom teaching container named `JICS`. It is not a
-standards-compliant JPEG file and cannot be opened by ordinary image viewers.
+> **Important:** The project uses a custom educational container format named `.jics` (`JICS-custom-jpeg`). It is **not** a standards-compliant JPEG file and cannot be opened directly by ordinary image viewers.
 
-## Current status
+## Features
 
-- Backend compression/decompression pipeline: complete.
-- Test suite: 312 passing tests.
-- GUI: not implemented. The `gui/` directory only contains a placeholder
-  README; there is no application entry point yet.
+- **PyQt6 Desktop GUI**:
+  - **Compression Page**: Load PNG/JPEG images (via file dialog or drag-and-drop), adjust Quality (`1%–100%`), Chroma Subsampling (`4:4:4` or `4:2:2`), and Subsampling Method (`average` or `nearest`), run background compression with live status updates and an indeterminate progress indicator, inspect reconstructed previews and metrics, save/open `.jics` containers, and export reconstructed images as PNG or JPEG.
+  - **8-Stage JPEG Pipeline Inspector**: Inspect real intermediate encoder data from the latest compression run across all 8 stages, with per-channel (`Y`, `Cb`, `Cr`) and per-8×8-block navigation. Opening a standalone `.jics` file without encoder trace data displays a clear unavailable-trace state while preserving decompression and image export.
+- **8-Stage Compression Pipeline**:
+  1. **RGB to YCbCr** color conversion
+  2. **Chroma subsampling** (`4:4:4` or `4:2:2`, `average` or `nearest`)
+  3. **8×8 blocking and level shifting** (`-128`, edge-padded)
+  4. **Forward DCT** (cached NumPy matrix transform)
+  5. **Quantization** (JPEG luminance/chrominance tables scaled by quality `1–100`)
+  6. **Zigzag ordering**
+  7. **Run-Length Encoding** (`EOB`, `ZRL`, and `(run, value)` pairs)
+  8. **Huffman encoding** & bit packing into `.jics`
+- **Decompression Workflow**:
+  - Unpack bits → Huffman/RLE decode → inverse zigzag → dequantization → inverse DCT → block merge & crop → chroma upsampling → YCbCr-to-RGB.
+- **Quality & Size Metrics**:
+  - **PSNR** (dB), **SSIM** (pure-NumPy Wang et al. uniform-window implementation), **Compression Ratio**, and **Size Reduction** relative to uncompressed Raw RGB buffer size (`W × H × 3`), alongside a visual size comparison of `Raw RGB Data`, `JICS Container`, and original `Disk File (PNG/JPG)`.
 
-## Repository structure
+## Repository Structure
 
 ```text
 jpeg-image-compression-studio/
 ├── src/
 │   └── jpeg_studio/
-│       ├── __init__.py
 │       ├── core/
-│       │   ├── __init__.py
-│       │   ├── color/
-│       │   │   ├── __init__.py
-│       │   │   ├── conversion.py
-│       │   │   ├── reconstruction.py
-│       │   │   └── subsampling.py
-│       │   ├── transforms/
-│       │   │   ├── __init__.py
-│       │   │   ├── blocking.py
-│       │   │   ├── dct.py
-│       │   │   ├── inverse_dct.py
-│       │   │   └── reconstruction.py
-│       │   ├── quantization/
-│       │   │   ├── __init__.py
-│       │   │   ├── quantization.py
-│       │   │   └── quantization_tables.py
-│       │   ├── entropy/
-│       │   │   ├── __init__.py
-│       │   │   ├── zigzag.py
-│       │   │   ├── entropy_coding.py
-│       │   │   └── huffman_decoding.py
-│       │   └── metrics.py
-│       ├── pipeline/
-│       │   ├── __init__.py
-│       │   └── compression_pipeline.py
-│       ├── storage/
-│       │   ├── __init__.py
-│       │   ├── compression_container.py
-│       │   └── image_io.py
-│       └── utils/
-│           ├── __init__.py
-│           └── subsampling_utils.py
+│       │   ├── color/          # RGB <-> YCbCr conversion & chroma subsampling
+│       │   ├── transforms/     # Blocking, level shift, FDCT, IDCT, reconstruction
+│       │   ├── quantization/   # Quantization tables & block quantize/dequantize
+│       │   ├── entropy/        # Zigzag, RLE, Huffman encoding & decoding
+│       │   └── metrics.py      # MSE, PSNR, SSIM, compression ratio, size reduction
+│       ├── pipeline/           # End-to-end compress/decompress & trace collection
+│       ├── storage/            # .jics container serialization & image I/O
+│       └── utils/              # Odd-dimension-safe subsampling helpers
 ├── gui/
-│   └── README.md
-├── tests/
-│   ├── __init__.py
-│   ├── unit/
-│   └── integration/
-├── docs/
-│   ├── BACKEND_INTEGRATION.md
-│   ├── zigzag.md
-│   └── legacy_color_subsampling_session.txt
-├── assets/
-│   └── test_py.png
+│   ├── app/                    # MainWindow & shared ApplicationState
+│   ├── components/             # Cards, sliders, charts, stage visualizers, icons
+│   ├── data/                   # 8-stage pipeline metadata definitions
+│   ├── pages/                  # CompressionPage & PipelinePage
+│   ├── services/               # BackendService & entropy/pixmap helpers
+│   ├── styles/                 # Qt stylesheet & theme constants
+│   ├── workers/                # QThread CompressionWorker & DecompressionWorker
+│   ├── tests/                  # PyQt6 GUI integration tests
+│   └── main.py                 # Desktop application entry point
+├── packaging/
+│   └── jpeg_studio.spec        # PyInstaller onedir spec (Windows & Linux)
+├── releases/
+│   ├── windows/README.md       # Windows release instructions
+│   └── linux/README.md         # Linux release instructions & system dependencies
+├── tests/                      # Backend unit & integration tests
+├── docs/                       # Architecture & algorithm notes
+├── assets/                     # Sample test image
 ├── pyproject.toml
 ├── requirements.txt
-├── README.md
 └── .gitignore
 ```
 
-There is intentionally no `main.py` yet: the project has no GUI or command-line
-application entry point. The backend is used as an importable library until the
-GUI phase begins.
+## Prebuilt Releases (Windows & Linux)
 
-## Requirements
+For end users who do not want to install Python, standalone prebuilt packages are published on the GitHub Releases page:
+
+- **GitHub Releases**: https://github.com/20Mahmoud06/jpeg-image-compression-studio/releases
+- **Windows (`x64`)**: Download and extract the Windows `.zip` archive, then launch `JPEGImageCompressionStudio.exe` (see [releases/windows/README.md](releases/windows/README.md)).
+- **Linux (`x86_64`)**: Download and extract the Linux `.tar.gz` archive, ensure Qt6 desktop libraries are present, and run `./JPEGImageCompressionStudio` (see [releases/linux/README.md](releases/linux/README.md)).
+
+## Running from Source
+
+### Requirements
 
 - Python 3.10 or newer
-- NumPy
-- Pillow
-- scikit-image
-- pytest (test dependency)
+- Runtime dependencies: `numpy`, `Pillow`, `PyQt6>=6.6.0`
+- Test dependency: `pytest`
 
-The runtime dependencies are also listed in `requirements.txt`.
-
-## Installation
-
-Install the package in editable mode from the repository root:
+### Installation & Launch
 
 ```powershell
 python -m pip install -e .
+python -m pip install -r gui/requirements.txt
+python gui/main.py
 ```
 
-This makes `jpeg_studio` importable from any working directory. For a test-only
-install, use:
+## Running Tests
 
-```powershell
-python -m pip install -e ".[test]"
-```
-
-If you do not want to install the package, run code with `src/` on the Python
-path, for example:
-
-```powershell
-$env:PYTHONPATH = "src"
-python your_script.py
-```
-
-## Running the tests
-
-From the repository root:
+Run the backend test suite:
 
 ```powershell
 python -m pytest -q
 ```
 
-Expected result:
+Run the PyQt6 GUI integration tests (use `QT_QPA_PLATFORM=offscreen` in headless environments):
 
-```text
-312 passed
+```powershell
+python -m pytest gui/tests/test_gui_integration.py -v
 ```
 
-`pyproject.toml` configures pytest with `testpaths = ["tests"]` and
-`pythonpath = ["src"]`, so no manual path setup is needed for the test suite.
-
-## Importing the compression pipeline
-
-The intended GUI-facing API is the `jpeg_studio.pipeline` package:
+## Backend Python API
 
 ```python
-from jpeg_studio.pipeline import (
-    compress_file,
-    compress_image,
-    decompress_file,
-    decompress_image,
-)
-```
-
-Example in-memory round trip:
-
-```python
-import numpy as np
-
-from jpeg_studio.core.metrics import calculate_all_metrics
 from jpeg_studio.pipeline import compress_image, decompress_image
-from jpeg_studio.storage.compression_container import load_container, save_container
 from jpeg_studio.storage.image_io import load_image, save_image
+from jpeg_studio.storage.compression_container import load_container, save_container
 
 original = load_image("input.png")  # uint8 RGB, shape (H, W, 3)
-
 result = compress_image(
     original,
-    quality=75,
+    quality=70,
     subsampling_mode="4:2:2",
     subsampling_method="average",
 )
-
 save_container(result["container"], "output.jics")
+
 container = load_container("output.jics")
 reconstructed = decompress_image(container)
 save_image(reconstructed, "reconstructed.png")
-
-metrics = calculate_all_metrics(
-    original,
-    reconstructed,
-    result["original_size"],
-    result["compressed_size"],
-)
-print(result["container_size"], metrics)
 ```
+
+See [docs/BACKEND_INTEGRATION.md](docs/BACKEND_INTEGRATION.md) for the full backend contract and `.jics` container specification.
 
 One-call file API:
 

@@ -31,7 +31,7 @@ separately so callers can distinguish the two.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -132,11 +132,135 @@ def _shape_pair(shape: Any) -> tuple[int, int]:
     return int(height), int(width)
 
 
+_TRACE_BLOCK_CACHE_LIMIT = 32
+
+
+class _ZigzagTraceBlocks(Sequence):
+    """Compact int32-backed sequence returning 64-element zigzag lists on demand."""
+
+    def __init__(self, array: np.ndarray) -> None:
+        self._array = array
+        self._cache: dict[int, list[int]] = {}
+
+    def __len__(self) -> int:
+        return int(self._array.shape[0])
+
+    def __getitem__(self, index: int | slice) -> Any:
+        if isinstance(index, slice):
+            return [[int(v) for v in row] for row in self._array[index]]
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError("Block index out of range.")
+        cached = self._cache.get(index)
+        if cached is not None:
+            return cached
+        val = [int(v) for v in self._array[index]]
+        if len(self._cache) >= _TRACE_BLOCK_CACHE_LIMIT:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[index] = val
+        return val
+
+
+class _ShiftedTraceBlocks(Sequence):
+    """On-demand 8x8 level-shifted block view backed by a 2D channel plane."""
+
+    def __init__(
+        self,
+        channel: np.ndarray,
+        padded_shape: tuple[int, int],
+        block_size: int,
+        level_shift: float,
+    ) -> None:
+        self._channel = channel
+        self._block_size = block_size
+        self._level_shift = np.float32(level_shift)
+        self._blocks_per_row = padded_shape[1] // block_size
+        self._count = (padded_shape[0] // block_size) * self._blocks_per_row
+        self._cache: dict[int, np.ndarray] = {}
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __getitem__(self, index: int) -> np.ndarray:
+        if index < 0:
+            index += self._count
+        if not 0 <= index < self._count:
+            raise IndexError("Block index out of range.")
+        cached = self._cache.get(index)
+        if cached is not None:
+            return cached
+        br, bc = divmod(index, self._blocks_per_row)
+        bs = self._block_size
+        h, w = self._channel.shape
+        r0 = br * bs
+        c0 = bc * bs
+        rows = np.minimum(np.arange(r0, r0 + bs), h - 1)
+        cols = np.minimum(np.arange(c0, c0 + bs), w - 1)
+        block = self._channel[np.ix_(rows, cols)].astype(np.float32, copy=False) - self._level_shift
+        if len(self._cache) >= _TRACE_BLOCK_CACHE_LIMIT:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[index] = block
+        return block
+
+
+class _DctTraceBlocks(Sequence):
+    """On-demand 8x8 FDCT block view computed from shifted blocks."""
+
+    def __init__(self, shifted_blocks: _ShiftedTraceBlocks) -> None:
+        self._shifted_blocks = shifted_blocks
+        self._cache: dict[int, list[list[float]]] = {}
+
+    def __len__(self) -> int:
+        return len(self._shifted_blocks)
+
+    def __getitem__(self, index: int) -> list[list[float]]:
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError("Block index out of range.")
+        cached = self._cache.get(index)
+        if cached is not None:
+            return cached
+        val = forward_dct(self._shifted_blocks[index])
+        if len(self._cache) >= _TRACE_BLOCK_CACHE_LIMIT:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[index] = val
+        return val
+
+
+class _QuantizedTraceBlocks(Sequence):
+    """On-demand 8x8 quantized block view reconstructed from compact zigzag data."""
+
+    def __init__(self, zigzag_blocks: _ZigzagTraceBlocks) -> None:
+        self._zigzag_blocks = zigzag_blocks
+        self._cache: dict[int, list[list[int]]] = {}
+
+    def __len__(self) -> int:
+        return len(self._zigzag_blocks)
+
+    def __getitem__(self, index: int) -> list[list[int]]:
+        if index < 0:
+            index += len(self)
+        if not 0 <= index < len(self):
+            raise IndexError("Block index out of range.")
+        cached = self._cache.get(index)
+        if cached is not None:
+            return cached
+        val = inverse_zigzag(self._zigzag_blocks[index])
+        if len(self._cache) >= _TRACE_BLOCK_CACHE_LIMIT:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[index] = val
+        return val
+
+
 def _encode_component(
     channel_metadata: Mapping[str, Any],
     channel_name: str,
     quality: int,
-) -> tuple[dict[str, Any], str]:
+    collect_trace: bool = False,
+    channel_array: np.ndarray | None = None,
+) -> tuple[dict[str, Any], str] | tuple[dict[str, Any], str, dict[str, Any]]:
     """Run FDCT, quantization, zigzag, and entropy coding for one component.
 
     Huffman tables are built separately for every component, which resets the
@@ -153,13 +277,12 @@ def _encode_component(
     dc_table, ac_table = build_tables([flat_blocks])
     bitstring = encode_blocks(flat_blocks, dc_table, ac_table)
 
+    orig_shape = _shape_pair(channel_metadata["original_shape"])
+    pad_shape = _shape_pair(channel_metadata["padded_shape"])
+
     component_metadata = {
-        "original_shape": list(
-            _shape_pair(channel_metadata["original_shape"])
-        ),
-        "padded_shape": list(
-            _shape_pair(channel_metadata["padded_shape"])
-        ),
+        "original_shape": list(orig_shape),
+        "padded_shape": list(pad_shape),
         "block_count": int(channel_metadata["number_of_blocks"]),
         "quantization_table": quantization_table,
         "dc_table": {
@@ -172,7 +295,33 @@ def _encode_component(
         },
         "bit_length": len(bitstring),
     }
-    return component_metadata, bitstring
+    if not collect_trace:
+        return component_metadata, bitstring
+
+    zigzag_arr = np.asarray(flat_blocks, dtype=np.int32)
+    zigzag_view = _ZigzagTraceBlocks(zigzag_arr)
+    shifted_view = _ShiftedTraceBlocks(
+        channel_array,
+        pad_shape,
+        BLOCK_SIZE,
+        LEVEL_SHIFT,
+    )
+    component_trace = {
+        "original_shape": orig_shape,
+        "padded_shape": pad_shape,
+        "block_count": int(channel_metadata["number_of_blocks"]),
+        "blocks_per_row": pad_shape[1] // BLOCK_SIZE,
+        "quantization_table": quantization_table,
+        "shifted_blocks": shifted_view,
+        "dct_blocks": _DctTraceBlocks(shifted_view),
+        "quantized_blocks": _QuantizedTraceBlocks(zigzag_view),
+        "zigzag_blocks": zigzag_view,
+        "dc_codes": dict(dc_table.codes),
+        "ac_codes": dict(ac_table.codes),
+        "bit_length": len(bitstring),
+        "bitstream_preview": bitstring[:512],
+    }
+    return component_metadata, bitstring, component_trace
 
 
 def compress_image(
@@ -180,6 +329,7 @@ def compress_image(
     quality: int = 50,
     subsampling_mode: str = "4:2:2",
     subsampling_method: str = "average",
+    collect_trace: bool = False,
 ) -> dict[str, Any]:
     """Compress an RGB image into the custom JICS container.
 
@@ -253,14 +403,23 @@ def compress_image(
     )
 
     components: dict[str, dict[str, Any]] = {}
+    component_traces: dict[str, dict[str, Any]] = {}
     bit_parts: list[str] = []
 
+    channel_arrays = {"Y": y, "Cb": cb_sub, "Cr": cr_sub}
     for channel in COMPONENT_ORDER:
-        component_metadata, bitstring = _encode_component(
-            processed[channel],
+        encoded = _encode_component(
+            processed.pop(channel),
             channel,
             quality,
+            collect_trace=collect_trace,
+            channel_array=channel_arrays[channel] if collect_trace else None,
         )
+        if collect_trace:
+            component_metadata, bitstring, comp_trace = encoded
+            component_traces[channel] = comp_trace
+        else:
+            component_metadata, bitstring = encoded
         components[channel] = component_metadata
         bit_parts.append(bitstring)
 
@@ -293,7 +452,7 @@ def compress_image(
     payload_size = len(payload)
     container_size = len(compressed_data)
 
-    return {
+    result_dict: dict[str, Any] = {
         "compressed_data": compressed_data,
         "container": container,
         "metadata": container["metadata"],
@@ -322,6 +481,25 @@ def compress_image(
             original_size, payload_size
         ),
     }
+    if collect_trace:
+        result_dict["trace"] = {
+            "original_rgb": image,
+            "y": y,
+            "cb": cb,
+            "cr": cr,
+            "cb_sub": cb_sub,
+            "cr_sub": cr_sub,
+            "quality": quality,
+            "subsampling_mode": mode,
+            "subsampling_method": method,
+            "block_size": BLOCK_SIZE,
+            "level_shift": LEVEL_SHIFT,
+            "payload_bit_length": len(payload_bits),
+            "payload_size": payload_size,
+            "container_size": container_size,
+            "components": component_traces,
+        }
+    return result_dict
 
 
 def _as_container(compressed_data: Any) -> dict[str, Any]:
