@@ -1,17 +1,26 @@
-# GUI
+# GUI — JPEG Image Compression Studio
 
-The PyQt6 GUI is not implemented yet. This directory is reserved for the GUI
-phase.
+PyQt6 desktop application for **JPEG Image Compression Studio**.
 
-The backend is available through the stable pipeline package:
+## Setup
 
-```python
-from jpeg_studio.pipeline import (
-    compress_image,
-    decompress_image,
-    compress_file,
-    decompress_file,
-)
+Install GUI dependencies (and optionally the editable backend package):
+
+```powershell
+python -m pip install -r gui/requirements.txt
+python -m pip install -e .
 ```
 
-See `docs/BACKEND_INTEGRATION.md` for the full integration contract.
+## Launch
+
+Run from the repository root:
+
+```powershell
+python gui/main.py
+```
+
+## Current Phase (Task 1)
+
+- Main window (`1440 × 900`, minimum `1100 × 700`) with left sidebar and bottom status bar.
+- Compression Home Page with image upload (file dialog + drag-and-drop), Original Image preview with metadata, Reconstructed Image placeholder, metric placeholders, Size Comparison placeholders, Quality slider (1–100, default 70), and Reset functionality.
+- Pipeline and About navigation items are placeholders for upcoming phases.

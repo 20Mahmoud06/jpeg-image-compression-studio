@@ -31,6 +31,27 @@ MANIFEST
 #   before PyInstaller builds the exe, so as to inject date/other infos into it.
 *.manifest
 *.spec
+!packaging/jpeg_studio.spec
+
+# Release binaries and archives (keep release READMEs)
+*.exe
+*.dll
+*.pyd
+*.dylib
+*.zip
+*.tar.gz
+*.7z
+*.rar
+releases/**/JPEGImageCompressionStudio/
+releases/**/*.zip
+releases/**/*.tar.gz
+
+# OS & IDE files
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
 
 # Installer logs
 pip-log.txt
