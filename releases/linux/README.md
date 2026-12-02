@@ -15,7 +15,7 @@ Standalone Linux (`x86_64`) distribution built natively on Ubuntu (`onedir`). No
 ## Minimum Supported Linux Distribution & System Dependencies
 
 - **Minimum Tested / Target Distribution**: Ubuntu 22.04 LTS / 24.04 LTS / 26.04 LTS (`x86_64`, glibc >= 2.34) or equivalent modern Linux distributions.
-- **Bundled Python Runtime**: Python, NumPy, Pillow, scikit-image, SciPy, and PyQt6/Qt6 plugins are bundled inside `_internal/`.
+- **Bundled Python Runtime**: Python, NumPy, Pillow, and PyQt6/Qt6 plugins are bundled inside `_internal/` (SSIM uses pure NumPy; `scikit-image` and `SciPy` are not required or bundled).
 - **System Shared Libraries Required for Qt6 GUI** (installed by default on most desktop Linux distributions; install if using a minimal/headless or X11-only environment):
   ```bash
   sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libxkbcommon-x11-0 libxcb-cursor0 libxcb-xinerama0 libxcb-icccm4 libxcb-keysyms1 libxcb-shape0 libxcb-xkb1 libfontconfig1 libdbus-1-3

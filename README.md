@@ -43,6 +43,7 @@ jpeg-image-compression-studio/
 │   ├── components/             # Cards, sliders, charts, stage visualizers, icons
 │   ├── data/                   # 8-stage pipeline metadata definitions
 │   ├── pages/                  # CompressionPage & PipelinePage
+│   ├── resources/              # Resource notes (icons drawn via QPainter)
 │   ├── services/               # BackendService & entropy/pixmap helpers
 │   ├── styles/                 # Qt stylesheet & theme constants
 │   ├── workers/                # QThread CompressionWorker & DecompressionWorker
@@ -244,40 +245,32 @@ These factors ensure that the transform is properly normalized.
 
 ### Implementation
 
-The `forward_dct()` function receives a single level-shifted `8 × 8` block and computes its frequency coefficients.
+`src/jpeg_studio/core/transforms/dct.py` separates the one-time transform matrix construction from the per-block transform:
 
-The implementation uses four nested loops:
+1. **One-time matrix construction (`_build_dct_matrix()`)**: At module load, an `8 × 8` DCT basis matrix `D` is precomputed and cached as `_DCT_MATRIX` (along with its contiguous transpose `_DCT_MATRIX_T`), where `D[u, x] = 0.5 * C(u) * cos((2x + 1) * u * pi / 16)`.
+2. **Per-block transform (`forward_dct(block)`)**: Converts the `8 × 8` level-shifted block to `float64` and evaluates the 2D FDCT via NumPy matrix multiplication:
 
-1. The outer loops iterate over `u` and `v`, selecting each output frequency coefficient.
-2. The inner loops iterate over `x` and `y`, traversing all 64 input values.
-3. For each input position, the pixel value is multiplied by the corresponding horizontal and vertical cosine terms.
-4. The resulting terms are accumulated into a summation.
-5. The normalization factors are applied to produce the final coefficient.
+```python
+D @ block @ D.T
+```
 
-Each output coefficient depends on all 64 values in the input block. Therefore, the function calculates the complete frequency representation of the block rather than transforming individual pixels independently.
+The scalar `calculate_coefficent()` helper is retained in `dct.py` as a direct mathematical reference and is verified against `forward_dct()` in `tests/unit/test_forward_dct.py`.
 
 ### Input and Output
 
-The function accepts a single NumPy array representing an `8 × 8` level-shifted image block.
+The function accepts a single `8 × 8` level-shifted image block (NumPy array or nested sequence).
 
 - **Input shape:** `(8, 8)`
 - **Input values:** Signed pixel values after subtracting `128`
-- **Output shape:** `(8, 8)`
+- **Output shape:** `8 × 8` nested Python list (`list[list[float]]`)
 - **Output values:** Floating-point frequency coefficients
 
 The output is a coefficient matrix that can be passed to the next stage of JPEG compression, **Quantization**.
 
 ### Computational Complexity
 
-The implementation directly evaluates the two-dimensional FDCT formula using nested loops.
-
-For every one of the 64 output coefficients, it processes all 64 input elements, resulting in 4,096 individual contributions per block.
-
-The computational complexity of this direct implementation is: \[O(N^4)\]
-
-where `N` represents the block dimension.
-
-This approach follows the mathematical definition directly and provides a clear understanding of how each frequency coefficient is calculated.
+- **Generalized `N × N` block**: Two `N × N` matrix multiplications (`D @ block @ D.T`) have computational complexity \[O(N^3)\] (compared with \[O(N^4)\] for a naive four-nested-loop scalar evaluation).
+- **Fixed JPEG block size**: In this project, the block size is fixed at `8 × 8` (`N = 8`), and `D` is precomputed once rather than recomputed per block.
 
 ## Documentation
 

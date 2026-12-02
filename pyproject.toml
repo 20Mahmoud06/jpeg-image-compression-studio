@@ -11,7 +11,6 @@ requires-python = ">=3.10"
 dependencies = [
     "numpy",
     "Pillow",
-    "scikit-image",
 ]
 
 [project.optional-dependencies]
